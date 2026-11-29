@@ -42,7 +42,7 @@ Needs `ffmpeg` (with `libx265`), `yt-dlp` and a player (`sudo apt install mpv`).
 
 ```bash
 NO_APK=1 ./build.sh            # make Fireplace.mp4 only, no Android SDK needed
-./play-local.sh                # full screen forever; Esc / q to quit
+./play-local.sh                # full screen forever; Esc / q to quit (one instance only)
 ./play-local.sh --mute         # no crackle
 ./play-local.sh --install      # add "Fireplace" to the app launcher
 ./play-local.sh --uninstall    # remove it again

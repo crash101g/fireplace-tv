@@ -21,6 +21,7 @@ Comment=Full-screen looping fireplace
 Exec="$DIR/play-local.sh"
 Icon=$( [ -f "$ICON" ] && echo "$ICON" || echo video-x-generic )
 Terminal=false
+SingleMainWindow=true
 Categories=AudioVideo;Video;
 EOF
     chmod +x "$DESKTOP"
@@ -31,6 +32,17 @@ esac
 
 [ -f "$VIDEO" ] || { echo "No $VIDEO yet. Run: NO_APK=1 ./build.sh"; exit 1; }
 MUTE=0; [ "${1:-}" = --mute ] && MUTE=1
+
+# Only one fire at a time. The lock is on fd 9, which the player inherits through exec,
+# so it is held until the player quits (and released automatically if it crashes).
+LOCK="${XDG_RUNTIME_DIR:-/tmp}/fireplace-$(id -u).lock"
+exec 9>"$LOCK"
+if ! flock -n 9; then
+  MSG="Fireplace is already running."
+  echo "$MSG" >&2
+  [ -t 2 ] || { command -v notify-send >/dev/null && notify-send "Fireplace" "$MSG"; } || true
+  exit 0
+fi
 
 # Keep the screen from blanking while the fire is on (GNOME/COSMIC honour this inhibit).
 INHIBIT=(); command -v systemd-inhibit >/dev/null && \

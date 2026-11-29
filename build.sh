@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Rebuilds Fireplace end to end:
-#   download -> one seamless 60 s loop -> Fireplace.mp4 (for Pop!_OS) + APK (for Google TV) -> (optional) install
+#   download -> one seamless 60 s loop -> Fireplace.mp4 (for Linux / macOS / Windows)
+#   + APK (for Google TV / Android TV / Fire TV) -> (optional) install
+# Runs on Linux, macOS, and Windows (Git Bash or WSL).
 # Usage: ./build.sh [TV_IP[:PORT]]
 #        SCREENSAVER=1 ./build.sh TV_IP[:PORT]   # also make it the TV's screensaver
-#        NO_APK=1 ./build.sh                     # only make the local Linux video
+#        NO_APK=1 ./build.sh                     # only make Fireplace.mp4 for the PC/Mac
 #        LOOP_START=120 ./build.sh               # take the minute from a different spot
+#        CODEC=h264 ./build.sh                   # H.264 instead of HEVC, for old Fire TV sticks
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -12,21 +15,36 @@ URL="${URL:-https://www.youtube.com/watch?v=mSX3OyW9Rao}"
 LOOP_START="${LOOP_START:-60}"   # seconds into the source where the 1-minute clip starts (skips any intro)
 LOOP_LEN="${LOOP_LEN:-60}"       # length of the loop: 1 minute
 XFADE="${XFADE:-2}"              # picture + sound crossfade at the loop point, so the repeat has no seam
-CRF="${CRF:-30}"                 # HEVC quality (lower = better/larger)
+CODEC="${CODEC:-hevc}"           # hevc (smaller) or h264 (plays on every device, larger)
+case "$CODEC" in
+  hevc) CRF="${CRF:-30}"; VENC=(-c:v libx265 -preset slow -profile:v main -tag:v hvc1 -x265-params "level-idc=41:log-level=error") ;;
+  h264) CRF="${CRF:-26}"; VENC=(-c:v libx264 -preset slow -profile:v high -level:v 4.1) ;;
+  *) echo "CODEC must be hevc or h264"; exit 1 ;;
+esac                             # CRF=quality override (lower = better/larger)
 RAW=app/src/main/res/raw/fireplace.mp4
 LOCAL=Fireplace.mp4          # the same loop, for playing on the PC (./play-local.sh)
-SDK="${ANDROID_HOME:-$HOME/Android/Sdk}"
+case "$(uname -s)" in
+  Darwin) DEFAULT_SDK="$HOME/Library/Android/sdk" ;;
+  MINGW*|MSYS*|CYGWIN*) DEFAULT_SDK="${LOCALAPPDATA:-$HOME/AppData/Local}/Android/Sdk" ;;   # Git Bash
+  *) DEFAULT_SDK="$HOME/Android/Sdk" ;;
+esac
+SDK="${ANDROID_HOME:-$DEFAULT_SDK}"
 TV_IP="${1:-}"   # IP or IP:PORT (defaults to port 5555)
 [ -n "$TV_IP" ] && [[ "$TV_IP" != *:* ]] && TV_IP="$TV_IP:5555"
 
 mkdir -p work app/src/main/res/raw app/src/main/res/drawable-xhdpi app/src/main/res/mipmap-xxxhdpi
 
 # 1. Tools
-if ! command -v yt-dlp >/dev/null; then pipx install yt-dlp; export PATH="$HOME/.local/bin:$PATH"; fi
-command -v ffmpeg >/dev/null || { echo "ffmpeg is required (sudo apt install ffmpeg)"; exit 1; }
+if ! command -v yt-dlp >/dev/null; then
+  command -v pipx >/dev/null || { echo "yt-dlp is required (Linux: pipx install yt-dlp, macOS: brew install yt-dlp, Windows: winget install yt-dlp.yt-dlp)"; exit 1; }
+  pipx install yt-dlp; export PATH="$HOME/.local/bin:$PATH"
+fi
+command -v ffmpeg >/dev/null || { echo "ffmpeg is required (Linux: sudo apt install ffmpeg, macOS: brew install ffmpeg, Windows: winget install Gyan.FFmpeg)"; exit 1; }
 if [ "${NO_APK:-0}" != 1 ]; then
   [ -d "$SDK" ] || { echo "Android SDK not found at $SDK (or run NO_APK=1 ./build.sh for the PC video only)"; exit 1; }
-  echo "sdk.dir=$SDK" > local.properties
+  # Gradle on Windows wants C:/... rather than Git Bash's /c/...
+  if command -v cygpath >/dev/null; then echo "sdk.dir=$(cygpath -m "$SDK")" > local.properties
+  else echo "sdk.dir=$SDK" > local.properties; fi
 fi
 
 # 2. Download only the part we need. A different URL invalidates the cached download.
@@ -73,8 +91,7 @@ ffmpeg -y -v error -stats \
   -ss $((S + X)) -t "$L" -i "$SRC" \
   -ss "$S" -t "$X" -i "$SRC" \
   -filter_complex "$FILTER" "${MAPS[@]}" \
-  -c:v libx265 -preset slow -crf "$CRF" -profile:v main -tag:v hvc1 \
-  -x265-params "level-idc=41:log-level=error" -t "$L" \
+  "${VENC[@]}" -crf "$CRF" -t "$L" \
   -movflags +faststart "$RAW"
 [ "$HAS_AUDIO" != audio ] || [ "$(ffprobe -v error -select_streams a -show_entries stream=codec_type -of csv=p=0 "$RAW")" = audio ] \
   || { echo "ERROR: encoded clip has no audio track"; exit 1; }
